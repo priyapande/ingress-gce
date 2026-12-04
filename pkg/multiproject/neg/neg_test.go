@@ -131,7 +131,7 @@ func TestStartNEGController_StopJoin(t *testing.T) {
 				if err != nil {
 					t.Fatalf("StartNEGController: %v", err)
 				}
-				defer mtmetrics.DefaultMultiGatherer.Unregister(pc.Name)
+				defer mtmetrics.CleanupTenant(pc.Name)
 				close(providerStop)
 			} else {
 				// Use a dedicated join channel so informers keep running.
@@ -142,7 +142,7 @@ func TestStartNEGController_StopJoin(t *testing.T) {
 				if err != nil {
 					t.Fatalf("StartNEGController (2): %v", err)
 				}
-				defer mtmetrics.DefaultMultiGatherer.Unregister("pc-2")
+				defer mtmetrics.CleanupTenant("pc-2")
 				close(js)
 				defer close(providerStop) // safe if already closed
 			}
@@ -213,10 +213,10 @@ func TestStartNEGController_NilSvcNegClientErrors(t *testing.T) {
 	mtmetrics.DefaultMultiGatherer.Unregister(pc.Name)
 }
 
-// TestStartNEGController_DefensiveUnregisterOnRapidRestart verifies that
-// StartNEGController defensively unregisters any prior registration for the same
-// tenant UID before re-registering in DefaultMultiGatherer.
-func TestStartNEGController_DefensiveUnregisterOnRapidRestart(t *testing.T) {
+// TestStartNEGController_ReusesSharedFactoryOnRestart verifies that
+// StartNEGController reuses an existing shared MTMetricFactory from
+// mtmetrics.GetOrCreateFactory without colliding on DefaultMultiGatherer.
+func TestStartNEGController_ReusesSharedFactoryOnRestart(t *testing.T) {
 	t.Parallel()
 
 	logger, _ := ktesting.NewTestContext(t)
@@ -264,15 +264,12 @@ func TestStartNEGController_DefensiveUnregisterOnRapidRestart(t *testing.T) {
 	}
 
 	tenantUID := "tenant-rapid-restart"
-	defer mtmetrics.DefaultMultiGatherer.Unregister(tenantUID)
+	defer mtmetrics.CleanupTenant(tenantUID)
 
-	// Pre-register the tenant in DefaultMultiGatherer (simulating previous instance still registered)
-	dummyReg := prometheus.NewRegistry()
-	if err := mtmetrics.DefaultMultiGatherer.Register(tenantUID, dummyReg); err != nil {
-		t.Fatalf("failed to pre-register dummy tenant: %v", err)
-	}
+	// Pre-create the shared tenant factory (simulating an existing registration from the framework or prior run).
+	existingFactory := mtmetrics.GetOrCreateFactory(tenantUID)
 
-	// Calling StartNEGController should defensively unregister and succeed without "already registered" error
+	// Calling StartNEGController should reuse existingFactory without an "already registered" error.
 	stopCh, err := StartNEGController(
 		informers,
 		kubeClient,
@@ -292,6 +289,9 @@ func TestStartNEGController_DefensiveUnregisterOnRapidRestart(t *testing.T) {
 	)
 	if err != nil {
 		t.Fatalf("StartNEGController failed on rapid restart: %v", err)
+	}
+	if got := mtmetrics.GetOrCreateFactory(tenantUID); got != existingFactory {
+		t.Errorf("GetOrCreateFactory(%q) = %p, want reused factory %p", tenantUID, got, existingFactory)
 	}
 	close(stopCh)
 }
