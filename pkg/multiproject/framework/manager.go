@@ -209,7 +209,6 @@ func (m *manager) ForceCleanupTenant(pcKey string) {
 	m.deletingMu.Unlock()
 
 	if tenantUID != "" {
-		mtmetrics.DefaultMultiGatherer.Unregister(tenantUID)
-		mtmetrics.DefaultGlobalTracker.ResetTenant(tenantUID)
+		mtmetrics.CleanupTenant(tenantUID)
 	}
 }
